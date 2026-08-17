@@ -1,0 +1,69 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>启动失败 — DeepSeek Harness</title>
+<style>
+  :root { color-scheme: dark; }
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  body {
+    min-height: 100vh; display: flex; align-items: center; justify-content: center; padding: 40px 24px;
+    background: radial-gradient(1200px 700px at 50% 30%, #16224d 0%, #0b1226 60%, #070c1a 100%);
+    color: #e6ebff; font-family: -apple-system, "PingFang SC", "Helvetica Neue", sans-serif;
+  }
+  .card { width: 680px; max-width: 100%; background: rgba(17,26,58,.72); border: 1px solid rgba(120,140,220,.22); border-radius: 18px; padding: 40px 42px; box-shadow: 0 24px 80px rgba(0,0,0,.45); }
+  /* 鲸鱼图标：卡片顶部居中，大小随窗口自适应 */
+  .whale {
+    display: block; margin: 0 auto 20px;
+    width: clamp(72px, 10vw, 112px); height: auto;
+    filter: drop-shadow(0 8px 24px rgba(77,107,254,.35));
+  }
+  h1 { text-align: center; font-size: 19px; font-weight: 650; margin-bottom: 18px; }
+  #message { font-size: 13.5px; line-height: 1.8; color: #c6d0f5; background: rgba(255,255,255,.05); border: 1px solid rgba(255,255,255,.08); border-radius: 10px; padding: 14px 16px; white-space: pre-wrap; word-break: break-all; margin-bottom: 18px; }
+  details { margin-bottom: 22px; }
+  summary { cursor: pointer; font-size: 12.5px; color: #8fa0d8; margin-bottom: 10px; }
+  pre { font-size: 11.5px; line-height: 1.6; color: #9fb0e0; background: rgba(0,0,0,.35); border-radius: 10px; padding: 14px 16px; max-height: 260px; overflow: auto; white-space: pre-wrap; word-break: break-all; }
+  .actions { display: flex; gap: 12px; flex-wrap: wrap; justify-content: center; }
+  button { cursor: pointer; border: none; border-radius: 10px; padding: 11px 22px; font-size: 13.5px; font-weight: 600; font-family: inherit; transition: filter .15s ease, transform .05s ease; }
+  button:hover { filter: brightness(1.12); } button:active { transform: translateY(1px); }
+  #retry { background: #4D6BFE; color: #fff; }
+  .ghost { background: rgba(120,140,220,.14); color: #c9d4ff; border: 1px solid rgba(120,140,220,.3); }
+</style>
+</head>
+<body>
+  <div class="card">
+    <img class="whale" src="../assets/icon.png" alt="DeepSeek" draggable="false">
+    <h1>dsh 启动遇到问题</h1>
+    <div id="message">__MESSAGE__</div>
+    <details>
+      <summary>查看最近的启动日志</summary>
+      <pre id="log">（暂无日志）</pre>
+    </details>
+    <div class="actions">
+      <button id="retry">重试</button>
+      <button class="ghost" id="settings">打开设置文件</button>
+      <button class="ghost" id="logfile">打开日志文件</button>
+    </div>
+  </div>
+  <script>
+    var logEl = document.getElementById('log');
+    function tail() {
+      if (window.dshDesktop) {
+        window.dshDesktop.getLogTail().then(function (t) {
+          logEl.textContent = t || '（暂无日志）';
+        });
+      }
+    }
+    tail();
+    document.getElementById('retry').addEventListener('click', function () {
+      if (window.dshDesktop) window.dshDesktop.retry();
+    });
+    document.getElementById('settings').addEventListener('click', function () {
+      if (window.dshDesktop) window.dshDesktop.openSettings();
+    });
+    document.getElementById('logfile').addEventListener('click', function () {
+      if (window.dshDesktop) window.dshDesktop.openLog();
+    });
+  </script>
+</body>
+</html>

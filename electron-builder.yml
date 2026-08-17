@@ -1,0 +1,26 @@
+appId: ai.deepseek.dsh.desktop
+productName: DeepSeek Harness
+asar: true
+files:
+  - src/**/*
+  - assets/icon.png
+  - assets/icon.svg
+  - package.json
+directories:
+  output: dist/win
+win:
+  icon: assets/icon.png
+  target:
+    - target: nsis
+      arch:
+        - x64
+  artifactName: DSH-Setup-${version}.${ext}
+nsis:
+  oneClick: true
+  perMachine: false
+  allowElevation: false
+  createDesktopShortcut: true
+  createStartMenuShortcut: true
+  shortcutName: DeepSeek Harness
+  deleteAppDataOnUninstall: false
+  artifactName: DSH-Setup-${version}.${ext}

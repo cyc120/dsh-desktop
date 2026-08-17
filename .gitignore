@@ -1,0 +1,20 @@
+node_modules/
+dist/
+assets/icon.iconset/
+.DS_Store
+*.log
+
+# 与桌面客户端无关的开发期一次性脚本/文档，不进仓库
+plugins/
+SKINS.md
+awesome-dsh.md
+scripts/check-persist.cjs
+scripts/measure-icon.mjs
+scripts/measure-sidebar.cjs
+scripts/skin-check.cjs
+scripts/survey-debug.cjs
+scripts/survey-theme.cjs
+scripts/survey-theme2.cjs
+scripts/verify-daynight.cjs
+scripts/verify-final2.cjs
+scripts/verify-glass-surfaces.cjs

@@ -1,0 +1,65 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>DeepSeek Harness</title>
+<style>
+  :root { color-scheme: dark; }
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  body {
+    position: relative; height: 100vh; overflow: hidden;
+    background: radial-gradient(1200px 700px at 50% 35%, #16224d 0%, #0b1226 60%, #070c1a 100%);
+    color: #e6ebff; font-family: -apple-system, "PingFang SC", "Helvetica Neue", sans-serif;
+    user-select: none;
+  }
+  /* 鲸鱼图标：绝对定位，永远处于窗口几何中心，大小随窗口自适应 */
+  .whale {
+    position: absolute; left: 50%; top: 50%;
+    transform: translate(-50%, -50%);
+    width: min(44vh, 38vw, 420px); height: auto;
+    filter: drop-shadow(0 12px 40px rgba(77,107,254,.45));
+    animation: float 2.6s ease-in-out infinite;
+  }
+  @keyframes float {
+    0%, 100% { transform: translate(-50%, -50%); }
+    50% { transform: translate(-50%, calc(-50% - 10px)); }
+  }
+  .meta {
+    position: absolute; left: 50%; bottom: 12%;
+    transform: translateX(-50%);
+    display: flex; flex-direction: column; align-items: center;
+    width: 100%; padding: 0 28px; text-align: center;
+  }
+  .ring {
+    width: clamp(26px, 4vw, 34px); height: clamp(26px, 4vw, 34px);
+    border: 3px solid rgba(77,107,254,.25); border-top-color: #4D6BFE;
+    border-radius: 50%; animation: spin 0.9s linear infinite; margin-bottom: 18px;
+  }
+  @keyframes spin { to { transform: rotate(360deg); } }
+  h1 { font-size: clamp(16px, 2.2vw, 20px); font-weight: 600; letter-spacing: .4px; margin-bottom: 10px; }
+  #status { font-size: clamp(12px, 1.6vw, 13.5px); color: #9aa8d8; max-width: 640px; line-height: 1.7; white-space: pre-wrap; }
+</style>
+</head>
+<body>
+  <img class="whale" src="../assets/icon.png" alt="DeepSeek" draggable="false">
+  <div class="meta">
+    <div class="ring"></div>
+    <h1>DeepSeek Harness</h1>
+    <div id="status">正在启动 dsh 服务…</div>
+  </div>
+  <script>
+    var el = document.getElementById('status');
+    function text(s) { if (el) el.textContent = s; }
+    function apply(s) {
+      if (!s) return;
+      if (s.phase === 'starting') text('正在启动 dsh 服务…');
+      else if (s.phase === 'running') text('服务已就绪，正在打开界面…');
+      else if (s.phase === 'error') text('启动出错：' + (s.error || ''));
+    }
+    if (window.dshDesktop) {
+      window.dshDesktop.onStatus(apply);
+      window.dshDesktop.getStatus().then(apply);
+    }
+  </script>
+</body>
+</html>

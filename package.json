@@ -1,0 +1,21 @@
+{
+  "name": "dsh-desktop",
+  "version": "0.1.0",
+  "description": "Desktop client for DeepSeek Harness (dsh) — one-click launcher for the dsh web UI. 安装即可用：自动拉起本地 dsh 服务并打开界面。",
+  "private": true,
+  "main": "src/main.cjs",
+  "scripts": {
+    "start": "electron .",
+    "icons": "bash scripts/make-icons.sh",
+    "package": "node scripts/package-macos.mjs",
+    "smoke": "electron . --smoke",
+    "package:win": "electron-builder --win",
+    "package:all": "node scripts/package-macos.mjs && electron-builder --win"
+  },
+  "license": "MIT",
+  "devDependencies": {
+    "electron": "^43.4.0",
+    "electron-builder": "^26.15.3"
+  },
+  "author": "cyc120"
+}
