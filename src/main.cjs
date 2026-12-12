@@ -17,7 +17,7 @@
 
 const { app, BrowserWindow, Menu, shell, ipcMain, nativeImage } = require('electron')
 const { spawn } = require('node:child_process')
-const net = require('node:net')
+const { createLauncher } = require('./launcher.cjs')
 const path = require('node:path')
 const fs = require('node:fs')
 const os = require('node:os')
@@ -25,6 +25,9 @@ const os = require('node:os')
 const APP_ROOT = path.resolve(__dirname, '..')
 const SMOKE = process.argv.includes('--smoke')
 const LOG_TAIL_LINES = 120
+if (SMOKE && process.env.DSH_DESKTOP_SMOKE_DIR) {
+  app.setPath('userData', path.resolve(process.env.DSH_DESKTOP_SMOKE_DIR))
+}
 
 const DEFAULTS = Object.freeze({
   host: '127.0.0.1',
@@ -34,18 +37,14 @@ const DEFAULTS = Object.freeze({
   quitStopsServer: true,
 })
 
-/** @type {{child: import('node:child_process').ChildProcess|null, spawned: boolean, quitting: boolean, phase: string, lastError: string|null}} */
 const state = {
-  child: null,
-  spawned: false,
   quitting: false,
-  stopping: false, // true while WE intentionally stop the child
+  origin: null,
   phase: 'idle', // idle | starting | running | error
   lastError: null,
 }
 
 let win = null
-let logStream = null
 let logLines = []
 
 // ---------------------------------------------------------------- settings
@@ -63,7 +62,6 @@ function defaultRepoDir() {
   const candidates = [
     process.env.DSH_DESKTOP_REPO,
     path.join(os.homedir(), 'deepseek-harness'),
-    '/Users/caicai/deepseek-harness',
   ].filter(Boolean)
   for (const dir of candidates) {
     try { if (fs.existsSync(path.join(dir, 'apps', 'cli'))) return dir } catch { /* keep looking */ }
@@ -99,10 +97,10 @@ function writeDefaultSettings() {
 
 function readSettings() {
   let saved = {}
-  try { saved = JSON.parse(fs.readFileSync(settingsPath(), 'utf8')) } catch { /* defaults */ }
+  try { saved = JSON.parse(fs.readFileSync(settingsPath(), 'utf8')) ?? {} } catch { /* defaults */ }
   const env = process.env
   return {
-    repoDir: saved.repoDir ?? defaultRepoDir(),
+    repoDir: env.DSH_DESKTOP_REPO ?? saved.repoDir ?? defaultRepoDir(),
     host: env.DSH_DESKTOP_HOST ?? saved.host ?? DEFAULTS.host,
     port: Number(env.DSH_DESKTOP_PORT ?? saved.port ?? DEFAULTS.port),
     mode: env.DSH_DESKTOP_MODE ?? saved.mode ?? DEFAULTS.mode,
@@ -129,6 +127,9 @@ function resolveNode(cfg) {
 
 /** Resolve the launch command for the chosen mode. */
 function buildCommand(cfg) {
+  if (cfg.mode !== 'custom' && (!cfg.repoDir || !fs.existsSync(path.join(cfg.repoDir, 'apps', 'cli')))) {
+    throw new Error('找不到 deepseek-harness 仓库（settings.json 的 repoDir），请点击「打开设置」修改')
+  }
   const cliDir = path.join(cfg.repoDir, 'apps', 'cli')
   const built = path.join(cliDir, 'lib', 'bin.js')
   const source = path.join(cliDir, 'src', 'bin.ts')
@@ -150,35 +151,9 @@ function buildCommand(cfg) {
   return { command: node.command, args: ['--import', 'tsx/esm', source, 'web', '--host', cfg.host, '--port', String(cfg.port), ...cfg.extraArgs], cwd: cfg.repoDir, env: node.env }
 }
 
-// ---------------------------------------------------------------- networking
-
-function isPortOpen(host, port) {
-  return new Promise((resolve) => {
-    const socket = net.connect({ host, port })
-    const done = (open) => { socket.destroy(); resolve(open) }
-    socket.setTimeout(800)
-    socket.once('connect', () => done(true))
-    socket.once('timeout', () => done(false))
-    socket.once('error', () => done(false))
-  })
-}
-
-async function waitForPort(host, port, timeoutMs) {
-  const deadline = Date.now() + timeoutMs
-  while (Date.now() < deadline) {
-    if (await isPortOpen(host, port)) return true
-    if (state.child === null || state.child.exitCode !== null) {
-      // the child died before serving — no point polling further
-      return false
-    }
-    await new Promise((resolve) => setTimeout(resolve, 400))
-  }
-  return false
-}
-
 // ---------------------------------------------------------------- child process
 
-function appendLog(chunk) {
+function appendLog(chunk, logStream) {
   const text = String(chunk)
   for (const line of text.split(/\r?\n/)) {
     if (line.trim() === '') continue
@@ -190,54 +165,32 @@ function appendLog(chunk) {
 
 function spawnDsh(cfg) {
   const { command, args, cwd, env: extraEnv } = buildCommand(cfg)
-  logLines = []
   fs.mkdirSync(app.getPath('userData'), { recursive: true })
-  logStream = fs.createWriteStream(logPath(), { flags: 'a' })
+  const logStream = fs.createWriteStream(logPath(), { flags: 'a' })
+  logStream.on('error', err => appendLog('[dsh-desktop] log error: ' + err.message))
+  const log = chunk => appendLog(chunk, logStream)
   logStream.write('\n--- dsh desktop boot ' + new Date().toISOString() + ' ---\n')
-  appendLog('$ ' + command + ' ' + args.join(' '))
+  log('$ ' + command + ' ' + args.join(' ') + '\n')
 
-  const child = spawn(command, args, {
-    cwd,
-    env: { ...process.env, ...extraEnv, ...(process.env.NO_COLOR ? {} : { FORCE_COLOR: '1' }) },
-    stdio: ['ignore', 'pipe', 'pipe'],
-  })
-  child.stdout.on('data', appendLog)
-  child.stderr.on('data', appendLog)
-  child.on('error', (err) => {
-    appendLog('[dsh-desktop] spawn error: ' + err.message)
-    if (state.phase === 'starting') fail('无法启动 dsh：' + err.message)
-  })
-  child.on('exit', (code, signal) => {
-    appendLog('[dsh-desktop] dsh exited (code=' + code + ', signal=' + signal + ')')
-    if (logStream) { logStream.end(); logStream = null }
-    if (state.child === child) state.child = null
-    if (state.quitting || state.stopping) return
-    if (state.phase === 'starting') {
-      fail('dsh 启动失败（退出码 ' + code + '），请查看日志')
-    } else if (state.phase === 'running') {
-      fail('dsh 服务已停止（退出码 ' + code + '），点击「重试」重新启动')
-    }
-  })
-  state.child = child
-  state.spawned = true
-  return child
-}
-
-/** Stop the child we spawned (if any) and wait for it to exit. */
-function stopChild(timeoutMs = 4000) {
-  return new Promise((resolve) => {
-    const child = state.child
-    if (!child || child.exitCode !== null || child.signalCode !== null) { state.child = null; resolve(); return }
-    state.stopping = true
-    const killer = setTimeout(() => { try { child.kill('SIGKILL') } catch { /* noop */ } }, timeoutMs)
-    child.once('exit', () => {
-      clearTimeout(killer)
-      if (state.child === child) state.child = null
-      state.stopping = false
-      resolve()
+  let child
+  try {
+    child = spawn(command, args, {
+      cwd,
+      env: { ...process.env, ...extraEnv, ...(process.env.NO_COLOR ? {} : { FORCE_COLOR: '1' }) },
+      stdio: ['ignore', 'pipe', 'pipe'],
     })
-    try { child.kill('SIGTERM') } catch { /* noop */ }
+  } catch (error) {
+    logStream.end()
+    throw error
+  }
+  child.stdout.on('data', log)
+  child.stderr.on('data', log)
+  child.on('error', err => log('[dsh-desktop] ' + err.message + '\n'))
+  child.once('close', (code, signal) => {
+    log('[dsh-desktop] dsh closed (code=' + code + ', signal=' + signal + ')\n')
+    logStream.end()
   })
+  return child
 }
 
 // ---------------------------------------------------------------- UI
@@ -263,10 +216,11 @@ function setPhase(phase, error = null) {
 }
 
 function fail(message) {
+  if (state.quitting || state.phase === 'error') return
   if (SMOKE) {
     console.log('SMOKE-FAIL: ' + message)
     state.quitting = true
-    stopChild(1500).then(() => app.exit(1))
+    launcher.stop(1500).then(() => app.exit(1))
     return
   }
   setPhase('error', message)
@@ -275,47 +229,33 @@ function fail(message) {
   }
 }
 
-const dshOrigin = () => { const cfg = readSettings(); return 'http://' + cfg.host + ':' + cfg.port }
+const dshOrigin = () => state.origin || 'http://' + DEFAULTS.host + ':' + DEFAULTS.port
 
-async function loadDsh() {
-  if (!win || win.isDestroyed()) return
-  setPhase('running')
-  const url = dshOrigin() + '/'
-  try {
-    await win.loadURL(url)
-  } catch (err) {
-    fail('加载 ' + url + ' 失败：' + (err && err.message ? err.message : String(err)))
-  }
-}
-
-async function boot() {
-  setPhase('starting')
-  await stopChild()
-  const cfg = readSettings()
-  try {
-    if (!cfg.repoDir || !fs.existsSync(path.join(cfg.repoDir, 'apps', 'cli'))) {
-      throw new Error('找不到 deepseek-harness 仓库（settings.json 的 repoDir），请点击「打开设置」修改')
+const launcher = createLauncher({
+  readSettings,
+  spawnDsh,
+  isQuitting: () => state.quitting,
+  onStarting() {
+    logLines = []
+    setPhase('starting')
+  },
+  onError: fail,
+  async onReady(cfg, spawned) {
+    if (!win || win.isDestroyed()) return
+    state.origin = 'http://' + cfg.host + ':' + cfg.port
+    if (!spawned) appendLog('[dsh-desktop] attached to existing server at ' + state.origin)
+    setPhase('running')
+    await win.loadURL(state.origin + '/')
+    // The splash screen also emits did-finish-load. Only the awaited DSH
+    // navigation should end the smoke test.
+    if (SMOKE && !state.quitting) {
+      console.log('SMOKE-OK: ' + state.origin + ' (spawned=' + spawned + ')')
+      state.quitting = true
+      await launcher.stop(3000)
+      app.exit(0)
     }
-    if (await isPortOpen(cfg.host, cfg.port)) {
-      // Attach: an existing dsh server owns the port. Never touch it.
-      state.spawned = false
-      appendLog('[dsh-desktop] attached to existing server at ' + cfg.host + ':' + cfg.port)
-      await loadDsh()
-      return
-    }
-    spawnDsh(cfg)
-    const ok = await waitForPort(cfg.host, cfg.port, cfg.bootTimeoutMs)
-    if (!ok) {
-      if (state.phase === 'error') return // the exit handler already reported a better message
-      const tail = logLines.slice(-10).join('\n')
-      fail('等待 ' + cfg.host + ':' + cfg.port + ' 就绪超时（' + Math.round(cfg.bootTimeoutMs / 1000) + 's）\n\n' + tail)
-      return
-    }
-    await loadDsh()
-  } catch (err) {
-    fail(String(err && err.message ? err.message : err))
-  }
-}
+  },
+})
 
 // ---------------------------------------------------------------- window
 
@@ -360,13 +300,6 @@ function createWindow() {
   win.webContents.on('did-fail-load', (event, code, desc, url, isMainFrame) => {
     if (!isMainFrame || code === -3) return // -3 = aborted navigation
     if (state.phase === 'running') fail('页面加载失败（' + code + ' ' + desc + '）：' + url)
-  })
-  win.webContents.on('did-finish-load', () => {
-    if (SMOKE && state.phase === 'running') {
-      console.log('SMOKE-OK: ' + dshOrigin() + ' (spawned=' + state.spawned + ')')
-      // app.exit bypasses before-quit, so stop any child we spawned first.
-      stopChild(3000).then(() => app.exit(0))
-    }
   })
   win.webContents.on('render-process-gone', (_event, details) => {
     if (!state.quitting) fail('渲染进程异常退出：' + details.reason)
@@ -450,8 +383,7 @@ function openSettings() {
 // ---------------------------------------------------------------- ipc
 
 ipcMain.handle('dsh:retry', async () => {
-  await stopChild(2000)
-  await boot()
+  await launcher.boot()
   return true
 })
 ipcMain.handle('dsh:get-log-tail', () => logLines.join('\n'))
@@ -487,7 +419,7 @@ if (!gotLock) {
     writeDefaultSettings()
     buildMenu()
     createWindow()
-    boot()
+    launcher.boot()
 
     app.on('activate', () => {
       if (BrowserWindow.getAllWindows().length === 0) createWindow()
@@ -498,11 +430,11 @@ if (!gotLock) {
   app.on('before-quit', (event) => {
     if (state.quitting) return
     const cfg = readSettings()
-    if (state.child && cfg.quitStopsServer) {
+    if (launcher.child && cfg.quitStopsServer) {
       event.preventDefault()
       state.quitting = true
-      const hard = setTimeout(() => { try { if (state.child) state.child.kill('SIGKILL') } catch { /* noop */ } app.exit(0) }, 4000)
-      stopChild(4000).then(() => { clearTimeout(hard); app.quit() })
+      const hard = setTimeout(() => { try { if (launcher.child) launcher.child.kill('SIGKILL') } catch { /* noop */ } app.exit(0) }, 4000)
+      launcher.stop(4000).then(() => { clearTimeout(hard); app.quit() })
     } else {
       state.quitting = true
     }

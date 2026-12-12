@@ -6,9 +6,11 @@
   "main": "src/main.cjs",
   "scripts": {
     "start": "electron .",
+    "test": "node --test tests/*.test.cjs",
     "icons": "bash scripts/make-icons.sh",
     "package": "node scripts/package-macos.mjs",
     "smoke": "electron . --smoke",
+    "smoke:local": "node --test tests/electron-smoke.cjs",
     "package:win": "electron-builder --win",
     "package:all": "node scripts/package-macos.mjs && electron-builder --win"
   },

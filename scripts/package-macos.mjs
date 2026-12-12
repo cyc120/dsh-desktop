@@ -51,7 +51,7 @@ fs.writeFileSync(path.join(appDir, 'package.json'), JSON.stringify({
   version: VERSION,
   main: 'src/main.cjs',
 }, null, 2) + '\n')
-for (const file of ['main.cjs', 'preload.cjs', 'splash.html', 'error.html']) {
+for (const file of ['main.cjs', 'launcher.cjs', 'preload.cjs', 'splash.html', 'error.html']) {
   fs.copyFileSync(path.join(ROOT, 'src', file), path.join(appDir, 'src', file))
 }
 for (const file of ['icon.png', 'icon.svg']) {

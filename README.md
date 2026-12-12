@@ -18,22 +18,24 @@
 
 首次启动自动生成配置文件（macOS：`~/Library/Application Support/DeepSeek Harness/settings.json`；
 Windows：`%APPDATA%\DeepSeek Harness\settings.json`），会自动探测本机
-`~/deepseek-harness` 仓库（需含 `apps/cli` 构建产物或源码）。没有仓库时，
+`~/deepseek-harness` 仓库（需含 `apps/cli` 构建产物或源码）。需要自动拉起 dsh 且没有仓库时，
 窗口内会给出「打开设置」引导，配置好 `repoDir` 即可。
 
 ## 工作方式
 
 1. **探测端口**：先检查 host:port（默认 127.0.0.1:3080）是否已有 dsh 服务在运行。
-2. **挂接（attach）**：已有服务 → 直接打开窗口加载界面，**绝不重复启动**，退出时也不动原服务。
+2. **挂接（attach）**：已有服务 → 直接打开窗口加载界面，无需本地仓库，退出时保留原服务。
 3. **拉起（spawn）**：没有服务 → 用 node 执行
    `node <repo>/apps/cli/lib/bin.js web --host … --port …`（构建产物）或
    tsx dev 模式，轮询端口就绪后加载界面；退出应用时自动停掉自己拉起的子进程。
-4. **异常兜底**：启动失败/服务中途退出 → 窗口内错误页 + 日志尾部 + 「重试」。
+4. **异常兜底**：启动失败/服务中途退出 → 窗口内错误页 + 日志尾部 + 「重试」。多个并发重试共用同一次启动，超时后先回收本次启动的进程。
 
 ## 从源码运行 / 打包
 
     cd ~/dsh                 # 本项目
     npm install              # 安装 electron + electron-builder
+    npm test                 # Node 内置测试，覆盖启动、重试、退出和异常
+    npm run smoke:local      # Electron 使用临时配置、随机端口和本地 HTTP 测试服务，验证挂接和自启动
     npm start                # 开发模式直接运行
     npm run smoke            # 无窗口自动化冒烟测试（挂接 3080）
     DSH_DESKTOP_PORT=3199 npm run smoke   # 自启动路径冒烟测试
@@ -41,6 +43,7 @@ Windows：`%APPDATA%\DeepSeek Harness\settings.json`），会自动探测本机
 打包安装包：
 
     npm run package          # macOS：dist/DSH.app + dist/DSH-0.1.0.dmg
+    DSH_DESKTOP_TEST_BINARY="$PWD/dist/DSH.app/Contents/MacOS/DSH" npm run smoke:local
     npm run package:win      # Windows：dist/win/DSH-Setup-0.1.0.exe（在 macOS 上交叉构建）
     npm run package:all      # 两个平台一起打
 
@@ -66,6 +69,7 @@ Windows：`%APPDATA%\DeepSeek Harness\settings.json`），会自动探测本机
     dsh/
     ├── src/
     │   ├── main.cjs        # 主进程：单实例、spawn/挂接、窗口与生命周期、日志
+    │   ├── launcher.cjs    # 端口探测、进程归属、启动重试与超时回收
     │   ├── preload.cjs     # 最小沙箱桥（retry/status/打开设置与日志）
     │   ├── splash.html     # 启动页（鲸鱼 + 状态）
     │   └── error.html      # 错误页（消息 + 日志尾部 + 重试）
